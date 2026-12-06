@@ -4,12 +4,17 @@ Sistema que mede o nível de água de um bueiro com um **ESP32 + sensor ultrass�
 
 Projeto acadêmico — Universidade Presbiteriana Mackenzie.
 
+## Motivação: ODS 11, meta 11.5
+
+O projeto responde ao **Objetivo de Desenvolvimento Sustentável 11 (Cidades e Comunidades Sustentáveis)**, em especial à **meta 11.5**: reduzir o número de mortes e de pessoas afetadas por desastres, inclusive os relacionados à água, e as perdas econômicas que eles causam, protegendo sobretudo as pessoas em situação de vulnerabilidade.
+
+Nas cidades brasileiras, alagamentos e enchentes estão entre os desastres mais frequentes, e bueiros obstruídos ou sobrecarregados agravam o problema. Medir o nível de água no bueiro e cruzá-lo com a previsão de chuva permite **avisar antes** que a rede de drenagem transborde, e o dashboard mostra ao gestor, bueiro a bueiro, onde há risco (`normal`, `atenção` ou `crítico`) e como o risco evolui no tempo. O artigo em [docs/Artigo_Monitoramento_Bueiros_IoT.docx](docs/Artigo_Monitoramento_Bueiros_IoT.docx) detalha a motivação, a arquitetura e os testes.
+
 ```mermaid
 flowchart LR
   ESP[ESP32 + HC-SR04] -- "MQTT bueiros/ID/nivel" --> MQ[(Broker MQTT)]
-  MQ --> NR[Node-RED<br/>regras de risco]
+  MQ --> NR[Node-RED<br/>regras de risco e status]
   OW[OpenWeatherMap<br/>a cada 10 min] --> NR
-  NR -- "bueiros/ID/risco" --> MQ
   NR --> DB[(InfluxDB)]
   DB --> GF[Grafana<br/>dashboard]
 ```
@@ -36,7 +41,7 @@ Dashboard do Grafana nos três estados de risco (**normal**, **atenção** e **c
 
 ## Topologia em nuvem (atende ao enunciado)
 
-Broker MQTT (HiveMQ), Node-RED (PC), InfluxDB Cloud e Grafana Cloud em servidores distintos, com FQDN e IP de cada um. Veja [docs/modo-nuvem.md](docs/modo-nuvem.md). A pilha local abaixo continua válida para rodar tudo offline.
+**Este é o caminho principal do projeto:** broker MQTT (HiveMQ), Node-RED (PC), InfluxDB Cloud e Grafana Cloud em servidores distintos, com FQDN e IP de cada um. Veja [docs/modo-nuvem.md](docs/modo-nuvem.md) (fluxo `node-red/flows-nuvem.json`). A pilha local abaixo é uma alternativa para rodar tudo offline, no próprio computador.
 
 ## Sumário
 1. [O que você precisa](#1-o-que-você-precisa)
@@ -70,7 +75,7 @@ Broker MQTT (HiveMQ), Node-RED (PC), InfluxDB Cloud e Grafana Cloud em servidore
 Abra o terminal (PowerShell no Windows) e rode:
 
 ```powershell
-git clone https://github.com/EduardoBighetti/monitoramento-bueiros-iot.git
+git clone https://github.com/GabrielMagdaleno12/monitoramento-bueiros-iot.git
 cd monitoramento-bueiros-iot
 ```
 
@@ -166,7 +171,7 @@ Sem chave, o fluxo usa uma previsão **simulada** (20 % de chuva) para tudo func
    (ou passe `-OpenWeatherKey "sua_chave"` já no `INSTALAR.ps1`). A chave fica em `windows-sem-docker/runtime/openweather.key`, fora do GitHub.
 4. No Node-RED, clique no quadrado do nó **A cada 10 min** para consultar agora. O nó *Extrair pop e chuva* passa a mostrar `OpenWeatherMap: X% / Y mm`.
 
-A localização usada é **Mackenzie, São Paulo** (variáveis `BUEIRO_LAT`, `BUEIRO_LON` e `BUEIRO_LOCAL`: no Node-RED, duplo clique na aba **Monitoramento de Bueiros** → ícone **Variáveis de Ambiente**). A altura do bueiro é `BUEIRO_ALTURA_CM` (padrão **100 cm**).
+O fluxo consulta a previsão para a região do **Mackenzie, São Paulo** (coordenadas definidas no próprio fluxo). A altura do bueiro é `BUEIRO_ALTURA_CM` (padrão **50 cm**, a altura da bancada do protótipo): no Node-RED, duplo clique na aba **Monitoramento de Bueiros** → ícone **Variáveis de Ambiente**.
 
 Para **demonstrar a regra da chuva** sem esperar o tempo mudar, use no Node-RED os botões **Simular chuva forte (90% / 5 mm)** e **Sem chuva (10% / 0 mm)** (clique no quadrado à esquerda do nó).
 
@@ -175,7 +180,7 @@ Para **demonstrar a regra da chuva** sem esperar o tempo mudar, use no Node-RED 
 | Onde olhar | O que deve aparecer |
 |---|---|
 | **Monitor MQTT** (:8085) | "conectado ao broker" e mensagens `bueiros/.../nivel` chegando |
-| **Node-RED** (:1880) | nós com "conectado" (verde) e o painel de depuração com *Ponto gravado* / *Risco publicado* |
+| **Node-RED** (:1880) | nós com "conectado" (verde) e o painel de depuração com *Ponto gravado* (cada leitura com o `estado` calculado) e *Evento do dispositivo* (offline/online) |
 | **InfluxDB** (:8086) → *Data Explorer* → bucket `bueiros` → `nivel_bueiro` → Submit | tabela com `distancia_cm`, `nivel_cm`, `nivel_pct`, `estado` |
 | **Grafana** (:3000) | nível ao longo do tempo, status atual, gauge, chuva × nível, histórico de estados, eventos críticos e tabela de últimas leituras |
 
@@ -185,12 +190,12 @@ Para **demonstrar a regra da chuva** sem esperar o tempo mudar, use no Node-RED 
 - **Estado:** `normal` (< 40 %) · `atenção` (40 % a < 80 %) · `crítico` (≥ 80 %).
 - **Chuva:** probabilidade ≥ 70 % **ou** volume ≥ 2,5 mm → sobe **um nível** de risco.
 - **Subida rápida:** ≥ 15 pontos percentuais em 5 min → sobe **um nível**.
-- **Previsão antiga** (mais de 1 h) é ignorada. **Leitura inválida** (fora de 2–400 cm) é descartada; distância maior que a altura do bueiro vale nível 0 % (bueiro vazio). Evento **offline** do dispositivo é registrado.
-- O risco calculado volta ao broker em `bueiros/{id}/risco` (retido).
+- **Previsão antiga** (mais de 1 h) é ignorada. **Leitura inválida** (fora de 2–400 cm) é descartada; distância maior que a altura do bueiro vale nível 0 % (bueiro vazio). O dispositivo é considerado **offline** quando fica **mais de 60 s sem enviar leituras** (o Node-RED verifica a cada 15 s e registra o evento, e também o retorno).
+- O sistema usa **um único tópico MQTT**, `bueiros/{id}/nivel`. O risco e o estado do dispositivo **não trafegam pelo broker**: são calculados e registrados pelo Node-RED, e o risco fica no campo `estado` do InfluxDB.
 
 Mais detalhes (tópicos, formato JSON, measurements do InfluxDB): [docs/regras-e-dados.md](docs/regras-e-dados.md).
 
-Para repetir os casos de teste das regras (nível, chuva, subida rápida, leituras inválidas, offline e latência) com a pilha ligada: `cd windows-sem-docker/broker` e `node testar-regras.js 50` (50 = altura do bueiro em cm, a mesma do fluxo).
+Para repetir os casos de teste das regras (nível, chuva, subida rápida, leituras inválidas, offline e latência) com a pilha ligada: `cd windows-sem-docker/broker`, `npm install` e `node testar-regras.js 50` (50 = altura do bueiro em cm, a mesma do fluxo). A tabela de casos e os resultados esperados estão em [docs/casos-de-teste.md](docs/casos-de-teste.md).
 
 Documentação acadêmica completa do projeto (artigo): [docs/Artigo_Monitoramento_Bueiros_IoT.docx](docs/Artigo_Monitoramento_Bueiros_IoT.docx).
 
@@ -203,7 +208,7 @@ monitoramento-bueiros-iot/
 ├── .env.example              <- modelo de configuração (copie para .env)
 ├── docker/                   <- configuração dos containers (Mosquitto, Node-RED, Grafana)
 ├── firmware/bueiro_iot/      <- código do ESP32 (.ino + config.h)
-├── node-red/flows.json       <- fluxo do Node-RED (importável)
+├── node-red/                 <- fluxos do Node-RED (importáveis): flows-nuvem.json (principal) e flows.json (local)
 ├── grafana/                  <- dashboard do Grafana (JSON importável)
 ├── monitor/                  <- página "Monitor MQTT"
 ├── scripts/                  <- simulador do ESP32 (Docker)
