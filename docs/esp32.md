@@ -75,7 +75,7 @@ Se a rede estiver como *Pública*, troque `Private` por `Any`.
 ## O que o firmware faz
 - Mede a distância com o HC-SR04 (velocidade do som 343 m/s) e usa a **mediana de 5 leituras** para reduzir ruído.
 - Publica em `bueiros/{id}/nivel` o JSON `{"id":"bueiro01","distancia_cm":62.4,"ts":"2026-11-20T21:27:56-03:00"}` a cada 10 s (hora sincronizada por NTP).
-- Publica `online` em `bueiros/{id}/status` ao conectar e configura a **Última Vontade (Last Will)** `offline` (retida), que o broker publica se o ESP32 cair.
+- Usa **um único tópico** (`bueiros/{id}/nivel`). Não publica status nem risco: o Node-RED calcula o risco e considera o dispositivo **offline** quando fica mais de 60 s sem receber leituras.
 - Reconecta sozinho ao Wi-Fi e ao broker.
 
 ## Sem o ESP32?

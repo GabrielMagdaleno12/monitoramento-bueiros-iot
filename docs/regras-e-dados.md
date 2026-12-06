@@ -1,12 +1,14 @@
 # Regras de negócio, tópicos MQTT e dados
 
-## Tópicos MQTT
+## Tópico MQTT
+
+O sistema usa **um único tópico**:
 
 | Tópico | Quem publica | Conteúdo |
 |---|---|---|
 | `bueiros/{id}/nivel` | ESP32 | JSON `{"id","distancia_cm","ts"}` a cada 10 s |
-| `bueiros/{id}/status` | ESP32 (e broker, via Last Will) | `online` / `offline` (retido) |
-| `bueiros/{id}/risco` | Node-RED | `normal` / `atencao` / `critico` (retido) |
+
+O **estado de risco** (`normal` / `atencao` / `critico`) e o **estado do dispositivo** não trafegam pelo broker: são calculados pelo Node-RED, e o risco é gravado no campo `estado` do InfluxDB (measurement `nivel_bueiro`).
 
 ## Cálculo do nível
 
@@ -31,7 +33,7 @@ nivel_pct = nivel_cm / altura_do_bueiro * 100
 - Distância maior que a altura do bueiro → nível 0 % (bueiro vazio), estado normal.
 - Previsão de chuva com mais de **1 hora** → ignorada.
 - Falha na API do tempo → mantém o último valor válido e registra aviso.
-- Dispositivo `offline` → evento registrado no Node-RED.
+- Dispositivo **offline** = nenhuma leitura recebida por mais de **60 s** (verificação a cada 15 s no Node-RED); o evento é registrado no log e no painel de debug, e o retorno também.
 - Latência (hora da medição → gravação) acima de 2 s gera aviso.
 
 ## InfluxDB (organização `bueiros`, bucket `bueiros`)
