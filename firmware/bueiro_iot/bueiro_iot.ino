@@ -6,8 +6,8 @@
   - Mede a distância até a superfície da água (HC-SR04, mediana de 5 medições).
   - Publica a leitura em JSON no tópico {TOPIC_BASE}/{BUEIRO_ID}/nivel
        {"id":"bueiro01","distancia_cm":42.5,"ts":"2026-11-17T23:23:10-03:00"}
-  - Publica "online"/"offline" em {TOPIC_BASE}/{BUEIRO_ID}/status.
-       O "offline" é enviado pelo próprio broker (Last Will) se o ESP32 perder a conexão.
+  - Este é o único tópico do sistema. O estado de risco e o estado do dispositivo (offline = sem
+    leituras por mais de 60 s) são calculados e registrados pelo Node-RED, não pelo ESP32.
 
   Bibliotecas necessárias:
   - Placa "esp32" (Espressif Systems)
@@ -23,7 +23,6 @@ WiFiClient wifiClient;
 PubSubClient mqtt(wifiClient);
 
 char topicNivel[96];
-char topicStatus[96];
 char clientId[48];
 
 unsigned long lastPublish = 0;
@@ -92,14 +91,13 @@ bool connectMqtt() {
   wifiClient.stop();  // fecha qualquer socket antigo antes de tentar de novo
   bool ok;
   if (strlen(MQTT_USER) > 0) {
-    ok = mqtt.connect(clientId, MQTT_USER, MQTT_PASSWORD, topicStatus, 1, true, "offline");
+    ok = mqtt.connect(clientId, MQTT_USER, MQTT_PASSWORD);
   } else {
-    ok = mqtt.connect(clientId, NULL, NULL, topicStatus, 1, true, "offline");
+    ok = mqtt.connect(clientId);
   }
 
   if (ok) {
     Serial.println("OK");
-    mqtt.publish(topicStatus, "online", true);  // mensagem retida
   } else {
     Serial.printf("falhou (rc=%d)\n", mqtt.state());
   }
@@ -125,7 +123,6 @@ void setup() {
 
   // Monta tópicos e Client ID único
   snprintf(topicNivel, sizeof(topicNivel), "%s/%s/nivel", TOPIC_BASE, BUEIRO_ID);
-  snprintf(topicStatus, sizeof(topicStatus), "%s/%s/status", TOPIC_BASE, BUEIRO_ID);
   snprintf(clientId, sizeof(clientId), "esp32-%s-%04X", BUEIRO_ID, (uint16_t)(ESP.getEfuseMac() & 0xFFFF));
 
   connectWifi();
