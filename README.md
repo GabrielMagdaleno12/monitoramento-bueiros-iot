@@ -46,7 +46,7 @@ Dashboard do Grafana nos três estados de risco (**normal**, **atenção** e **c
 ## Sumário
 1. [O que você precisa](#1-o-que-você-precisa)
 2. [Baixar o projeto](#2-baixar-o-projeto)
-3. [Subir toda a pilha (escolha A ou B)](#3-subir-toda-a-pilha-escolha-a-ou-b)
+3. [Subir a pilha (nuvem, ou local A / B)](#3-subir-a-pilha-modo-nuvem-ou-local)
 4. [Abrir as telas](#4-abrir-as-telas)
 5. [Testar sem hardware (simulador)](#5-testar-sem-hardware-simulador)
 6. [Montar e gravar o ESP32](#6-montar-e-gravar-o-esp32-opcional)
@@ -64,8 +64,9 @@ Dashboard do Grafana nos três estados de risco (**normal**, **atenção** e **c
 |---|---|---|
 | Computador com **Windows 10/11**, Linux ou macOS | roda a pilha de software | sim |
 | **Git** — https://git-scm.com/downloads | baixar o projeto | sim |
-| **Docker Desktop** — https://www.docker.com/products/docker-desktop | **Opção A** (a mais simples: 1 comando) | uma das duas |
-| **Node.js 18+** — https://nodejs.org | **Opção B** (Windows sem Docker) | uma das duas |
+| Contas grátis no **InfluxDB Cloud** (https://cloud2.influxdata.com/signup) e no **Grafana Cloud** (https://grafana.com) | banco e dashboard em nuvem (**modo nuvem**, o principal) | sim, no modo nuvem |
+| **Node.js 18+** — https://nodejs.org | roda o Node-RED no modo nuvem e a **Opção B** (Windows sem Docker) | sim |
+| **Docker Desktop** — https://www.docker.com/products/docker-desktop | **Opção A** (pilha local, 1 comando) | só na pilha local |
 | Conta grátis no **OpenWeatherMap** — https://openweathermap.org/api | previsão de chuva real | opcional (sem ela a previsão é simulada) |
 | **ESP32** + **HC-SR04** + jumpers + cabo USB | medir o nível de verdade | opcional |
 | **Arduino IDE 1.8.19 ou 2.x** — https://www.arduino.cc/en/software | gravar o ESP32 | só com o ESP32 |
@@ -79,9 +80,20 @@ git clone https://github.com/GabrielMagdaleno12/monitoramento-bueiros-iot.git
 cd monitoramento-bueiros-iot
 ```
 
-## 3. Subir toda a pilha (escolha A ou B)
+## 3. Subir a pilha (modo nuvem, ou local A / B)
 
-### Opção A — Docker (recomendada, 1 comando)
+### Modo nuvem — principal (é o que o projeto usa)
+
+Broker MQTT **HiveMQ público**, **Node-RED** no seu PC, **InfluxDB Cloud** e **Grafana Cloud**. Resumo (o passo a passo completo, com FQDN e IP de cada elemento, está em [docs/modo-nuvem.md](docs/modo-nuvem.md)):
+
+1. No **InfluxDB Cloud**, crie um bucket `bueiros` e um API token com leitura e escrita nele.
+2. No PC: `npm install -g node-red node-red-contrib-influxdb` e depois `node-red`. Abra http://localhost:1880, importe `node-red/flows-nuvem.json`, cole o **token** no nó de configuração *InfluxDB* (confira URL e organização) e clique em **Deploy**.
+3. No **Grafana Cloud**, crie o data source InfluxDB (linguagem **Flux**, mesma URL, organização, bucket e token) e importe `grafana/bueiros-dashboard-cloud.json`.
+4. O ESP32 (ou o simulador do passo 5) publica em `broker.hivemq.com:1883`. O token do InfluxDB **nunca** vai para o repositório.
+
+### Alternativa local (tudo no seu computador, sem nuvem)
+
+### Opção A — Docker (1 comando)
 
 1. Abra o **Docker Desktop** e espere aparecer "Engine running".
 2. Crie o arquivo de configuração a partir do modelo:
@@ -110,6 +122,17 @@ O `INSTALAR.ps1` baixa e configura sozinho: broker MQTT (Aedes), Node-RED, Influ
 
 ## 4. Abrir as telas
 
+**Modo nuvem (principal):**
+
+| O que é | Endereço | Login |
+|---|---|---|
+| **Grafana Cloud** — dashboard final | https://silvercondor2940.grafana.net/d/bueiros-monitoramento | conta do grupo no Grafana Cloud (ou o link compartilhado) |
+| **InfluxDB Cloud** — banco de dados | https://us-east-1-1.aws.cloud2.influxdata.com | conta do grupo no InfluxDB Cloud |
+| **Node-RED** — fluxo e regras (no PC do grupo) | http://localhost:1880 | não precisa |
+| **Broker HiveMQ** — mensagens chegando | `broker.hivemq.com:1883`; para ver no navegador: https://www.hivemq.com/demos/websocket-client/ (conecte e assine `bueiros/#`) | não precisa |
+
+**Pilha local (Opções A e B):**
+
 | O que é | Endereço | Login |
 |---|---|---|
 | **Grafana** — dashboard final | http://localhost:3000/d/bueiros-monitoramento | não precisa |
@@ -119,7 +142,7 @@ O `INSTALAR.ps1` baixa e configura sozinho: broker MQTT (Aedes), Node-RED, Influ
 
 ## 5. Testar sem hardware (simulador)
 
-Com a pilha no ar e o **Grafana** aberto, rode o simulador. Ele faz o papel do ESP32 e simula a água subindo e descendo (bueiro de 50 cm):
+Com a pilha no ar e o **Grafana** aberto, rode o simulador. **No modo nuvem**, aponte-o para o broker público: `cd windows-sem-docker/broker`, `npm install` e `node simular.js broker.hivemq.com` (o bueiro é `simulado01`). Ele faz o papel do ESP32 e simula a água subindo e descendo (bueiro de 50 cm):
 
 **Opção A (Docker)**
 ```powershell
@@ -149,10 +172,10 @@ Guia completo com tabela de ligação, bibliotecas e solução de erros: [docs/e
 
 1. **Ligações:** HC-SR04 `VCC` → 5V (VIN) · `GND` → GND · `TRIG` → GPIO 5 · `ECHO` → GPIO 18.
 2. Abra `firmware/bueiro_iot/bueiro_iot.ino` no Arduino IDE.
-3. Edite `firmware/bueiro_iot/config.h`: nome e senha do **Wi-Fi** e `MQTT_HOST` = **IP do computador** que roda a pilha (veja com `ipconfig`). O ESP32 e o computador precisam estar **na mesma rede**.
+3. Edite `firmware/bueiro_iot/config.h`: nome e senha do **Wi-Fi** e `MQTT_HOST`. **No modo nuvem:** `broker.hivemq.com` (porta 1883), sem precisar de firewall nem de mesma rede. **Na pilha local:** o **IP do computador** que roda a pilha (veja com `ipconfig`); o ESP32 e o computador precisam estar na mesma rede.
 4. Instale a placa **esp32 (Espressif)** e a biblioteca **PubSubClient**, escolha *ESP32 Dev Module* e a porta COM, e clique em **Upload** (se travar em "Connecting...", segure o botão **BOOT**).
 5. Abra o **Serial Monitor** em **115200** baud: deve aparecer `Wi-Fi OK`, `Conectando ao broker ... OK` e uma linha `[bueiros/bueiro01/nivel] {...}` a cada 10 s.
-6. Libere a porta **1883** no firewall do Windows (PowerShell **como administrador**):
+6. **Só na pilha local:** libere a porta **1883** no firewall do Windows (PowerShell **como administrador**):
    ```powershell
    New-NetFirewallRule -DisplayName "MQTT bueiros 1883" -Direction Inbound -Protocol TCP -LocalPort 1883 -Action Allow -Profile Private
    ```
@@ -162,7 +185,8 @@ Guia completo com tabela de ligação, bibliotecas e solução de erros: [docs/e
 Sem chave, o fluxo usa uma previsão **simulada** (20 % de chuva) para tudo funcionar. Para a previsão real:
 
 1. Crie uma conta e copie a **API key** em https://home.openweathermap.org/api_keys (a chave leva de alguns minutos a 2 horas para ativar).
-2. **Opção A (Docker):** abra o arquivo `.env`, preencha `OPENWEATHER_KEY=sua_chave` e rode `docker compose up -d` de novo.
+2. **Modo nuvem:** antes de rodar `node-red`, defina `$env:OPENWEATHER_KEY="sua_chave"` no PowerShell (sem a chave a previsão é simulada).
+   **Opção A (Docker):** abra o arquivo `.env`, preencha `OPENWEATHER_KEY=sua_chave` e rode `docker compose up -d` de novo.
 3. **Opção B (Windows sem Docker):** rode
    ```powershell
    cd windows-sem-docker
@@ -179,10 +203,10 @@ Para **demonstrar a regra da chuva** sem esperar o tempo mudar, use no Node-RED 
 
 | Onde olhar | O que deve aparecer |
 |---|---|
-| **Monitor MQTT** (:8085) | "conectado ao broker" e mensagens `bueiros/.../nivel` chegando |
+| **Monitor MQTT** (:8085, local) ou o cliente web do HiveMQ (nuvem) | mensagens `bueiros/.../nivel` chegando |
 | **Node-RED** (:1880) | nós com "conectado" (verde) e o painel de depuração com *Ponto gravado* (cada leitura com o `estado` calculado) e *Evento do dispositivo* (offline/online) |
-| **InfluxDB** (:8086) → *Data Explorer* → bucket `bueiros` → `nivel_bueiro` → Submit | tabela com `distancia_cm`, `nivel_cm`, `nivel_pct`, `estado` |
-| **Grafana** (:3000) | nível ao longo do tempo, status atual, gauge, chuva × nível, histórico de estados, eventos críticos e tabela de últimas leituras |
+| **InfluxDB** (Cloud ou :8086 local) → *Data Explorer* → bucket `bueiros` → `nivel_bueiro` → Submit | tabela com `distancia_cm`, `nivel_cm`, `nivel_pct`, `estado` |
+| **Grafana** (Cloud ou :3000 local) | nível ao longo do tempo, status atual, gauge, chuva × nível, histórico de estados, eventos críticos e tabela de últimas leituras |
 
 ## Regras de negócio
 
@@ -221,7 +245,7 @@ monitoramento-bueiros-iot/
 Lista completa em [docs/solucao-de-problemas.md](docs/solucao-de-problemas.md). Os mais comuns:
 
 - **Grafana sem dados** → o simulador/ESP32 não está publicando, ou o intervalo no canto superior direito é curto demais (escolha *Last 1 hour*).
-- **ESP32 não conecta no MQTT** → `MQTT_HOST` errado (use o IP atual do computador), firewall da porta 1883, ou computador e ESP32 em redes diferentes.
+- **ESP32 não conecta no MQTT** → `MQTT_HOST` errado (nuvem: `broker.hivemq.com`; local: o IP atual do computador), sem internet, ou, na pilha local, firewall da porta 1883 / redes diferentes.
 - **Sempre "normal" / 0 %** → a distância medida é maior que a altura do bueiro (`BUEIRO_ALTURA_CM`, padrão 50 cm); aproxime um objeto do sensor ou aumente a altura.
 - **Chuva sempre 20 %** → falta a chave do OpenWeatherMap (passo 7).
 
