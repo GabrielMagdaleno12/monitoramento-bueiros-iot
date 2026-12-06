@@ -4,7 +4,7 @@
     "type": "tab",
     "label": "Monitoramento de Bueiros",
     "disabled": false,
-    "info": "ESP32 -> MQTT -> regras de negocio -> InfluxDB. Variaveis de ambiente do fluxo (duplo clique na aba > Variaveis de ambiente): BUEIRO_ALTURA_CM (padrao 100 cm), BUEIRO_LOCAL, BUEIRO_LAT, BUEIRO_LON e OPENWEATHER_KEY (credencial do Node-RED; sem ela o fluxo usa previsao simulada).",
+    "info": "ESP32 -> MQTT -> regras de negocio -> InfluxDB. Variaveis de ambiente do fluxo (duplo clique na aba > Variaveis de ambiente): BUEIRO_ALTURA_CM (padrao 50 cm), BUEIRO_LOCAL, BUEIRO_LAT, BUEIRO_LON e OPENWEATHER_KEY (credencial do Node-RED; sem ela o fluxo usa previsao simulada).",
     "env": [
       {
         "name": "BUEIRO_ALTURA_CM",
@@ -100,7 +100,7 @@
     "type": "function",
     "z": "tab_bueiros",
     "name": "Validar e calcular nivel",
-    "func": "\nlet d;\ntry { d = (typeof msg.payload === 'string') ? JSON.parse(msg.payload) : msg.payload; }\ncatch (e) { node.warn('JSON invalido: ' + msg.payload); return null; }\nconst ALT = Number(env.get('BUEIRO_ALTURA_CM') || 100);          // altura do bueiro em cm\nconst dist = Number(d.distancia_cm);\nconst id = d.id || String(msg.topic).split('/')[1];\nif (!isFinite(dist) || dist < 2 || dist > 400) {\n  node.warn('Leitura fora da faixa do sensor (2 a 400 cm) descartada: ' + dist);\n  node.status({fill:'red', shape:'ring', text:'descartada: ' + dist});\n  return null;\n}\nconst nivel = Math.max(0, ALT - dist);                           // nivel (cm) = altura - distancia; acima da altura = bueiro vazio (0)\nconst pct = nivel / ALT * 100;                                    // nivel (%) = nivel / altura * 100\nmsg.leitura = {\n  id: id,\n  dist: Math.round(dist * 10) / 10,\n  nivel_cm: Math.round(nivel * 10) / 10,\n  nivel_pct: Math.round(pct * 10) / 10,\n  recebido: Date.now()\n};\n// latencia entre a leitura (ts do ESP32) e o recebimento no Node-RED (meta do artigo: menos de 2 s)\nconst tsDev = Date.parse(d.ts);\nlet lat = null;\nif (isFinite(tsDev) && tsDev > Date.parse('2020-01-01')) {\n  lat = msg.leitura.recebido - tsDev;\n  msg.leitura.latencia_ms = lat;\n  if (lat > 2000) node.warn('Latencia acima da meta de 2 s: ' + lat + ' ms');\n}\nnode.status({fill:'green', shape:'dot', text: id + ': ' + msg.leitura.nivel_pct + '%' + (lat !== null ? ' (lat ' + lat + ' ms)' : '')});\nreturn msg;\n",
+    "func": "\nlet d;\ntry { d = (typeof msg.payload === 'string') ? JSON.parse(msg.payload) : msg.payload; }\ncatch (e) { node.warn('JSON invalido: ' + msg.payload); return null; }\nconst ALT = Number(env.get('BUEIRO_ALTURA_CM') || 50);          // altura do bueiro em cm\nconst dist = Number(d.distancia_cm);\nconst id = d.id || String(msg.topic).split('/')[1];\nif (!isFinite(dist) || dist < 2 || dist > 400) {\n  node.warn('Leitura fora da faixa do sensor (2 a 400 cm) descartada: ' + dist);\n  node.status({fill:'red', shape:'ring', text:'descartada: ' + dist});\n  return null;\n}\nconst nivel = Math.max(0, ALT - dist);                           // nivel (cm) = altura - distancia; acima da altura = bueiro vazio (0)\nconst pct = nivel / ALT * 100;                                    // nivel (%) = nivel / altura * 100\nmsg.leitura = {\n  id: id,\n  dist: Math.round(dist * 10) / 10,\n  nivel_cm: Math.round(nivel * 10) / 10,\n  nivel_pct: Math.round(pct * 10) / 10,\n  recebido: Date.now(),\n  ts: d.ts\n};\n// latencia entre a leitura (ts do ESP32) e o recebimento no Node-RED (meta do artigo: menos de 2 s)\nconst tsDev = Date.parse(d.ts);\nlet lat = null;\nif (isFinite(tsDev) && tsDev > Date.parse('2020-01-01')) {\n  lat = msg.leitura.recebido - tsDev;\n  msg.leitura.latencia_ms = lat;\n  if (lat > 2000) node.warn('Latencia acima da meta de 2 s: ' + lat + ' ms');\n}\n// ultima leitura recebida de cada dispositivo (usada na verificacao de offline)\nconst vistos = flow.get('vistos') || {};\nvistos[id] = msg.leitura.recebido;\nflow.set('vistos', vistos);\nnode.status({fill:'green', shape:'dot', text: id + ': ' + msg.leitura.nivel_pct + '%' + (lat !== null ? ' (lat ' + lat + ' ms)' : '')});\nreturn msg;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -120,8 +120,8 @@
     "type": "function",
     "z": "tab_bueiros",
     "name": "Regras de negocio (risco)",
-    "func": "const LOCAL = env.get('BUEIRO_LOCAL') || 'Mackenzie-SP';\n\nconst L = msg.leitura;\nconst LIM_ATENCAO = 40, LIM_CRITICO = 80;        // % da altura\nconst LIM_SUBIDA = 15;                            // pontos percentuais em 5 min (valor inicial, ajustavel)\nconst nomes = ['normal', 'atencao', 'critico'];\n\n// 1) classificacao pelo nivel\nconst base = L.nivel_pct >= LIM_CRITICO ? 2 : (L.nivel_pct >= LIM_ATENCAO ? 1 : 0);\n\n// 2) ajuste pela previsao de chuva (ignorada se desatualizada ha mais de 1 hora)\nconst ch = flow.get('chuva');\nlet chuva = false;\nif (ch && (Date.now() - ch.ts) <= 3600000) {\n  chuva = (ch.prob >= 70 || ch.mm >= 2.5);\n}\n\n// 3) elevacao rapida do nivel em 5 minutos\nconst chave = 'hist_' + L.id;\nconst hist = flow.get(chave) || [];\nhist.push({t: L.recebido, p: L.nivel_pct});\nconst rec = hist.filter(h => h.t >= L.recebido - 5 * 60 * 1000);\nflow.set(chave, rec);\nlet subida = false;\nif (rec.length > 1) {\n  const minimo = Math.min.apply(null, rec.map(h => h.p));\n  subida = (L.nivel_pct - minimo) >= LIM_SUBIDA;\n}\n\nconst est = Math.min(2, base + (chuva ? 1 : 0) + (subida ? 1 : 0));\nconst cor = est === 2 ? 'red' : (est === 1 ? 'yellow' : 'green');\nnode.status({fill: cor, shape: 'dot', text: L.id + ': ' + nomes[est] + ' (' + L.nivel_pct + '%' + (chuva ? ', chuva' : '') + (subida ? ', subida' : '') + ')'});\n\n// measurement nivel_bueiro | tags: bueiro_id, local | fields: distancia_cm, nivel_cm, nivel_pct, estado (artigo, secao 3.6)\nconst pontos = {\n  payload: [\n    { distancia_cm: L.dist, nivel_cm: L.nivel_cm, nivel_pct: L.nivel_pct, estado: nomes[est] },\n    { bueiro_id: L.id, local: LOCAL }\n  ]\n};\nconst risco = { topic: 'bueiros/' + L.id + '/risco', payload: nomes[est], retain: true, qos: 1 };\nreturn [pontos, risco];\n",
-    "outputs": 2,
+    "func": "const LOCAL = env.get('BUEIRO_LOCAL') || 'Mackenzie-SP';\n\nconst L = msg.leitura;\nconst LIM_ATENCAO = 40, LIM_CRITICO = 80;        // % da altura\nconst LIM_SUBIDA = 15;                            // pontos percentuais em 5 min (valor inicial, ajustavel)\nconst nomes = ['normal', 'atencao', 'critico'];\n\n// 1) classificacao pelo nivel\nconst base = L.nivel_pct >= LIM_CRITICO ? 2 : (L.nivel_pct >= LIM_ATENCAO ? 1 : 0);\n\n// 2) ajuste pela previsao de chuva (ignorada se desatualizada ha mais de 1 hora)\nconst ch = flow.get('chuva');\nlet chuva = false;\nif (ch && (Date.now() - ch.ts) <= 3600000) {\n  chuva = (ch.prob >= 70 || ch.mm >= 2.5);\n}\n\n// 3) elevacao rapida do nivel em 5 minutos\nconst chave = 'hist_' + L.id;\nconst hist = flow.get(chave) || [];\nhist.push({t: L.recebido, p: L.nivel_pct});\nconst rec = hist.filter(h => h.t >= L.recebido - 5 * 60 * 1000);\nflow.set(chave, rec);\nlet subida = false;\nif (rec.length > 1) {\n  const minimo = Math.min.apply(null, rec.map(h => h.p));\n  subida = (L.nivel_pct - minimo) >= LIM_SUBIDA;\n}\n\nconst est = Math.min(2, base + (chuva ? 1 : 0) + (subida ? 1 : 0));\nconst cor = est === 2 ? 'red' : (est === 1 ? 'yellow' : 'green');\nnode.status({fill: cor, shape: 'dot', text: L.id + ': ' + nomes[est] + ' (' + L.nivel_pct + '%' + (chuva ? ', chuva' : '') + (subida ? ', subida' : '') + ')'});\n\n// measurement nivel_bueiro | tags: bueiro_id, local | fields: distancia_cm, nivel_cm, nivel_pct, estado (artigo, secao 3.6)\nconst pontos = {\n  payload: [\n    { distancia_cm: L.dist, nivel_cm: L.nivel_cm, nivel_pct: L.nivel_pct, estado: nomes[est] },\n    { bueiro_id: L.id, local: LOCAL }\n  ]\n};\n// guarda o ultimo estado em memoria (consulta GET /estado/{id}, usada pelos testes automaticos)\nconst tsDev = Date.parse(L.ts);\nflow.set('estado_' + L.id, { estado: nomes[est], nivel_pct: L.nivel_pct, ts: L.ts, latencia_ms: isFinite(tsDev) ? Date.now() - tsDev : null });\nreturn pontos;\n",
+    "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
@@ -133,10 +133,6 @@
       [
         "influx_nivel",
         "dbg_pontos"
-      ],
-      [
-        "mqtt_risco",
-        "dbg_risco"
       ]
     ]
   },
@@ -159,24 +155,6 @@
     "wires": []
   },
   {
-    "id": "mqtt_risco",
-    "type": "mqtt out",
-    "z": "tab_bueiros",
-    "name": "bueiros/{id}/risco",
-    "topic": "",
-    "qos": "1",
-    "retain": "true",
-    "respTopic": "",
-    "contentType": "",
-    "userProps": "",
-    "correl": "",
-    "expiry": "",
-    "broker": "mqtt_cfg",
-    "x": 930,
-    "y": 150,
-    "wires": []
-  },
-  {
     "id": "dbg_pontos",
     "type": "debug",
     "z": "tab_bueiros",
@@ -192,64 +170,6 @@
     "x": 1160,
     "y": 90,
     "wires": []
-  },
-  {
-    "id": "dbg_risco",
-    "type": "debug",
-    "z": "tab_bueiros",
-    "name": "Risco publicado",
-    "active": true,
-    "tosidebar": true,
-    "console": false,
-    "tostatus": true,
-    "complete": "payload",
-    "targetType": "msg",
-    "statusVal": "payload",
-    "statusType": "auto",
-    "x": 1160,
-    "y": 150,
-    "wires": []
-  },
-  {
-    "id": "mqtt_status",
-    "type": "mqtt in",
-    "z": "tab_bueiros",
-    "name": "bueiros/+/status",
-    "topic": "bueiros/+/status",
-    "qos": "1",
-    "datatype": "auto-detect",
-    "broker": "mqtt_cfg",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 150,
-    "y": 240,
-    "wires": [
-      [
-        "fn_status"
-      ]
-    ]
-  },
-  {
-    "id": "fn_status",
-    "type": "function",
-    "z": "tab_bueiros",
-    "name": "Registrar online/offline",
-    "func": "\nconst id = String(msg.topic).split('/')[1];\nconst txt = String(msg.payload);\nconst online = txt === 'online';\nif (!online) node.warn('Dispositivo ' + id + ' OFFLINE (evento registrado)');\nnode.status({fill: online ? 'green' : 'red', shape: 'dot', text: id + ': ' + txt});\n// o artigo (3.8) manda apenas registrar o evento; o registro fica no log e no painel de debug do Node-RED\nreturn { payload: { bueiro_id: id, status: txt, evento: online ? 'dispositivo online' : 'dispositivo OFFLINE', hora: new Date().toISOString() } };\n",
-    "outputs": 1,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": [],
-    "x": 400,
-    "y": 240,
-    "wires": [
-      [
-        "dbg_status"
-      ]
-    ]
   },
   {
     "id": "dbg_status",
@@ -473,6 +393,109 @@
     "info": "",
     "x": 330,
     "y": 580,
+    "wires": []
+  },
+  {
+    "id": "inj_watch",
+    "type": "inject",
+    "z": "tab_bueiros",
+    "name": "Verificar dispositivos (15 s)",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "15",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 170,
+    "y": 240,
+    "wires": [
+      [
+        "fn_watch"
+      ]
+    ]
+  },
+  {
+    "id": "fn_watch",
+    "type": "function",
+    "z": "tab_bueiros",
+    "name": "Verificar offline (sem leituras > 60 s)",
+    "func": "const LIMITE = Number(env.get('OFFLINE_SEGUNDOS') || 60) * 1000;   // sem leituras por mais de 60 s = offline\nconst vistos = flow.get('vistos') || {};\nconst agora = Date.now();\nconst eventos = [];\nObject.keys(vistos).forEach(id => {\n  const chave = 'disp_' + id;\n  const antes = flow.get(chave) || 'online';\n  const atual = (agora - vistos[id]) > LIMITE ? 'offline' : 'online';\n  if (atual !== antes) {\n    flow.set(chave, atual);\n    if (atual === 'offline') node.warn('Dispositivo ' + id + ' OFFLINE (sem leituras ha mais de ' + (LIMITE / 1000) + ' s)');\n    eventos.push({ payload: { bueiro_id: id, status: atual, evento: atual === 'offline' ? 'dispositivo OFFLINE' : 'dispositivo online', hora: new Date().toISOString() } });\n  }\n});\nnode.status({ fill: 'green', shape: 'ring', text: Object.keys(vistos).length + ' dispositivo(s) monitorado(s)' });\nreturn [eventos];\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 440,
+    "y": 240,
+    "wires": [
+      [
+        "dbg_status"
+      ]
+    ]
+  },
+  {
+    "id": "http_estado_in",
+    "type": "http in",
+    "z": "tab_bueiros",
+    "name": "",
+    "url": "/estado/:id",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 320,
+    "wires": [
+      [
+        "fn_estado"
+      ]
+    ]
+  },
+  {
+    "id": "fn_estado",
+    "type": "function",
+    "z": "tab_bueiros",
+    "name": "Ultimo estado do bueiro",
+    "func": "const id = msg.req.params.id;\nconst e = flow.get('estado_' + id);\nconst vistos = flow.get('vistos') || {};\nconst disp = flow.get('disp_' + id) || (vistos[id] ? 'online' : 'desconhecido');\nmsg.statusCode = (e || disp !== 'desconhecido') ? 200 : 404;\nmsg.payload = Object.assign({ bueiro_id: id, dispositivo: disp }, e || {});\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 420,
+    "y": 320,
+    "wires": [
+      [
+        "http_estado_out"
+      ]
+    ]
+  },
+  {
+    "id": "http_estado_out",
+    "type": "http response",
+    "z": "tab_bueiros",
+    "name": "",
+    "statusCode": "",
+    "headers": {},
+    "x": 680,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "note_estado",
+    "type": "comment",
+    "z": "tab_bueiros",
+    "name": "GET /estado/{id}: ultimo estado calculado (usado por windows-sem-docker/broker/testar-regras.js). O estado e o risco nao trafegam pelo MQTT: so o topico bueiros/{id}/nivel.",
+    "info": "",
+    "x": 520,
+    "y": 370,
     "wires": []
   }
 ]
